@@ -13,12 +13,9 @@
     })();
   </script>
   <title id="docTitle">Lab Report - PHC Pransli</title>
-  <!-- Google Fonts for Perfect Rendering -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@600;700&family=Noto+Sans+Gujarati:wght@400;600;700;800&display=swap" rel="stylesheet">
-  <!-- Library to generate PDF directly in browser -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <!-- Fonts + PDF library એપની અંદર જ (ઇન્ટરનેટ/Google પર આધાર નહિ) -->
+  <link rel="stylesheet" href="fonts.css">
+  <script src="html2pdf.bundle.min.js"></script>
   <style>
     :root {
       --primary: #1e3a8a;
@@ -1835,15 +1832,20 @@
       }
     }
 
+    /* બધા ફોન્ટ (ગુજરાતી + અંગ્રેજી + દેવનાગરી) પહેલેથી લોડ - જેથી માપ અને PDF/પ્રિન્ટ વચ્ચે લેઆઉટ બદલાય નહિ */
+    function loadReportFonts() {
+      if (!document.fonts) return Promise.resolve();
+      const sample = 'ગુજરાતી Abc xyz 0123 ()/-.:%<>±µ देवनागरी';
+      const jobs = [];
+      ['400', '600', '700', '800'].forEach(w => jobs.push(document.fonts.load(`${w} 16px "Noto Sans Gujarati"`, sample)));
+      ['600', '700'].forEach(w => jobs.push(document.fonts.load(`${w} 16px "Noto Sans Devanagari"`, sample)));
+      return Promise.all(jobs).catch(() => {}).then(() => document.fonts.ready).catch(() => {});
+    }
+    loadReportFonts();
+
     async function generateReportPDF(includeConsent = true, asBlob = false) {
       const name = document.getElementById('ptName').value.trim() || 'Patient_Report';
-      if (document.fonts) {
-        try {
-          await Promise.all(['400', '600', '700', '800'].map(w =>
-            document.fonts.load(`${w} 16px "Noto Sans Gujarati"`, 'ગુજરાતી')));
-        } catch (e) {}
-        await document.fonts.ready;
-      }
+      await loadReportFonts();
 
       const stack = buildPagedReport(includeConsent);
       stack.querySelectorAll('.pg').forEach((pg, n) => {
@@ -1861,18 +1863,32 @@
       renderContainer.appendChild(stack);
       document.body.appendChild(renderContainer);
 
-      const opt = {
+      // દરેક પેજ અલગ-અલગ કેનવાસમાં બને છે (આખો રીપોર્ટ એક મોટા કેનવાસમાં નહિ).
+      // ફોનમાં મોટો કેનવાસ મર્યાદા વટાવે તો રીપોર્ટ કપાઈ જતો હતો; હવે દરેક પેજ પૂરું A4 માં સીધું મુકાય છે.
+      const optFor = () => ({
         margin: 0,
-        filename: `${name.replace(/\s+/g, '_')}.pdf`,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, scrollY: 0, scrollX: 0, windowWidth: 1024, windowHeight: 1448 },   // ફોનની સ્ક્રીન પહોળાઈ પર આધાર નહિ (PDF હંમેશા સરખી બને)
+        image: { type: 'jpeg', quality: 0.95 },
+        html2canvas: { scale: 2, useCORS: true, scrollY: 0, scrollX: 0, windowWidth: 1024, windowHeight: 1448, backgroundColor: '#ffffff' },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { mode: ['css'] }
-      };
+        pagebreak: { mode: [] }
+      });
 
       try {
-        const pdfBlob = await html2pdf().set(opt).from(stack).outputPdf('blob');
-        return pdfBlob;   // હવે અહીં ઓટો ડાઉનલોડ/અપલોડ નથી
+        const pgs = Array.from(stack.querySelectorAll('.pg'));
+        let pdf = null;
+        for (let n = 0; n < pgs.length; n++) {
+          if (n === 0) {
+            pdf = await html2pdf().set(optFor()).from(pgs[0]).toPdf().get('pdf');   // પહેલું પેજ (jsPDF મળે)
+          } else {
+            const canvas = await html2pdf().set(optFor()).from(pgs[n]).toCanvas().get('canvas');
+            const h = 210 * canvas.height / canvas.width;          // પહોળાઈ 210mm, ઊંચાઈ પ્રમાણસર (કપાય નહિ)
+            pdf.addPage('a4', 'portrait');
+            pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, 210, h);
+            canvas.width = 0; canvas.height = 0;                    // મેમરી ખાલી
+          }
+          await new Promise(r => setTimeout(r, 30));                // ફોનને શ્વાસ લેવા દો
+        }
+        return pdf.output('blob');
       } finally {
         if (document.body.contains(renderContainer)) document.body.removeChild(renderContainer);
       }
